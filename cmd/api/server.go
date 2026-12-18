@@ -75,6 +75,9 @@ func (app *application) serve() error {
 	if err != nil {
 		return err
 	}
+	// Requests have stopped, so no new background emails can be queued. Wait for
+	// the ones already started before closing the database and exiting.
+	app.wg.Wait()
 
 	// At this point we know that the graceful shutdown completed successfully and we
 	// log a "stopped server" message.

@@ -26,6 +26,21 @@ func (app *application) readIDParam(r *http.Request) (int64, error) {
 // Envelope is a technique that transforms top level object into a keyed one. For example, with envelope all movie data that we sent will be accessible via "movie" key.
 type envelope map[string]any
 
+// background tracks work which must finish before the server exits. Recovering
+// here is necessary because a panic in a goroutine bypasses HTTP middleware.
+func (app *application) background(fn func()) {
+	app.wg.Add(1)
+	go func() {
+		defer app.wg.Done()
+		defer func() {
+			if err := recover(); err != nil {
+				app.logger.PrintError(fmt.Errorf("background panic: %v", err), nil)
+			}
+		}()
+		fn()
+	}()
+}
+
 func (app *application) writeJSON(w http.ResponseWriter, status int, data envelope, headers http.Header) error {
 	// MarshalIndent is a little bit slower than Marshal. If operating in sensitive environments stick to Marshal.
 	js, err := json.MarshalIndent(data, "", "\t")
@@ -45,8 +60,8 @@ func (app *application) writeJSON(w http.ResponseWriter, status int, data envelo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	w.Write(js)
-	return nil
+	_, err = w.Write(js)
+	return err
 }
 
 func (app *application) readJSON(w http.ResponseWriter, r *http.Request, dst any) error {

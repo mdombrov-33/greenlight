@@ -3,8 +3,13 @@ package main
 import (
 	"context"
 	"database/sql"
+	"expvar"
 	"flag"
+	"fmt"
 	"os"
+	"runtime"
+	"strings"
+	"sync"
 	"time"
 
 	// godotenv loads variables from a .env file into the process environment so
@@ -18,9 +23,10 @@ import (
 
 	"github.com/mdombrov-33/greenlight/internal/data"
 	"github.com/mdombrov-33/greenlight/internal/jsonlog"
+	"github.com/mdombrov-33/greenlight/internal/mailer"
 )
 
-const version = "1.0.0"
+var version = "1.0.0"
 
 type config struct {
 	port int
@@ -37,12 +43,20 @@ type config struct {
 		burst   int
 		enabled bool
 	}
+	smtp struct {
+		host                       string
+		port                       int
+		username, password, sender string
+	}
+	cors struct{ trustedOrigins []string }
 }
 
 type application struct {
 	config config
 	logger *jsonlog.Logger
 	models data.Models
+	mailer mailer.Mailer
+	wg     sync.WaitGroup
 }
 
 func main() {
@@ -65,8 +79,20 @@ func main() {
 	flag.Float64Var(&cfg.limiter.rps, "limiter-rps", 2, "Rate limiter maximum requests per second")
 	flag.IntVar(&cfg.limiter.burst, "limiter-burst", 4, "Rate limiter maximum burst")
 	flag.BoolVar(&cfg.limiter.enabled, "limiter-enabled", true, "Enable rate limiter")
+	flag.StringVar(&cfg.smtp.host, "smtp-host", os.Getenv("GREENLIGHT_SMTP_HOST"), "SMTP host")
+	flag.IntVar(&cfg.smtp.port, "smtp-port", 587, "SMTP port")
+	flag.StringVar(&cfg.smtp.username, "smtp-username", os.Getenv("GREENLIGHT_SMTP_USERNAME"), "SMTP username")
+	flag.StringVar(&cfg.smtp.password, "smtp-password", os.Getenv("GREENLIGHT_SMTP_PASSWORD"), "SMTP password")
+	flag.StringVar(&cfg.smtp.sender, "smtp-sender", os.Getenv("GREENLIGHT_SMTP_SENDER"), "SMTP sender address")
+	flag.Func("cors-trusted-origins", "Trusted CORS origins (space-separated)", func(value string) error { cfg.cors.trustedOrigins = strings.Fields(value); return nil })
+	cfg.cors.trustedOrigins = strings.Fields(os.Getenv("GREENLIGHT_CORS_TRUSTED_ORIGINS"))
+	displayVersion := flag.Bool("version", false, "Display version and exit")
 
 	flag.Parse()
+	if *displayVersion {
+		fmt.Printf("Version: %s\n", version)
+		return
+	}
 
 	logger := jsonlog.New(os.Stdout, jsonlog.LevelInfo)
 
@@ -88,7 +114,13 @@ func main() {
 		config: cfg,
 		logger: logger,
 		models: data.NewModels(db),
+		mailer: mailer.Mailer{Host: cfg.smtp.host, Port: cfg.smtp.port, Username: cfg.smtp.username, Password: cfg.smtp.password, Sender: cfg.smtp.sender},
 	}
+	expvar.NewString("version").Set(version)
+	expvar.Publish("goroutines", expvar.Func(func() any { return runtime.NumGoroutine() }))
+	expvar.Publish("database", expvar.Func(func() any { return db.Stats() }))
+	startTime := time.Now()
+	expvar.Publish("uptime", expvar.Func(func() any { return time.Since(startTime).String() }))
 
 	err = app.serve()
 
@@ -118,6 +150,7 @@ func openDB(cfg config) (*sql.DB, error) {
 	// to a time.Duration type.
 	duration, err := time.ParseDuration(cfg.db.maxIdleTime)
 	if err != nil {
+		db.Close()
 		return nil, err
 	}
 	// Set the maximum idle timeout.
@@ -133,6 +166,7 @@ func openDB(cfg config) (*sql.DB, error) {
 	// error.
 	err = db.PingContext(ctx)
 	if err != nil {
+		db.Close()
 		return nil, err
 	}
 

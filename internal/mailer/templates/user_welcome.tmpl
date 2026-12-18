@@ -1,0 +1,8 @@
+{{define "subject"}}Welcome to Greenlight{{end}}
+{{define "body"}}Hi {{.Name}},
+
+Thank you for registering with Greenlight. To activate your account, send this token to PUT /v1/users/activated:
+
+{{.Token}}
+
+The token expires in three days.{{end}}

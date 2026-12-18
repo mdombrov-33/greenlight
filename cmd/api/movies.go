@@ -21,6 +21,7 @@ func (app *application) createMovieHandler(w http.ResponseWriter, r *http.Reques
 
 	if err != nil {
 		app.badRequestResponse(w, r, err)
+		return
 	}
 
 	// Copy the values from the input struct into a new Movie struct, rather than
@@ -58,7 +59,7 @@ func (app *application) createMovieHandler(w http.ResponseWriter, r *http.Reques
 	// empty http.Header map and then use the Set() method to add a new Location header,
 	// interpolating the system-generated ID for our new movie in the URL.
 	headers := make(http.Header)
-	headers.Set("Location", fmt.Sprint("/v1/movies/%d", movie.ID))
+	headers.Set("Location", fmt.Sprintf("/v1/movies/%d", movie.ID))
 
 	// Write a JSON response with a 201 Created status code, the movie data in the
 	// response body, and the Location header.
@@ -75,6 +76,7 @@ func (app *application) showMovieHandler(w http.ResponseWriter, r *http.Request)
 
 	if err != nil {
 		app.notFoundResponse(w, r)
+		return
 	}
 
 	// Call the Get() method to fetch the data for a specific movie. We also need to
